@@ -44,6 +44,7 @@ CV_FOLDS = 5
 DECISION_THRESHOLD = 0.45
 DRIFT_SHARE_THRESHOLD = 0.3
 
+# Local SQLite file by default; docker compose sets MLFLOW_TRACKING_URI to the MLflow server
 MLFLOW_TRACKING_URI = os.getenv(
     "MLFLOW_TRACKING_URI", f"sqlite:///{PROJECT_ROOT / 'mlflow.db'}"
 )

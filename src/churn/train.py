@@ -60,6 +60,7 @@ def main(cleaned_data: pd.DataFrame | None = None) -> None:
             model_info = mlflow.sklearn.log_model(
                 pipeline,
                 name=name,
+                name="model", serialization_format="cloudpickle",
                 signature=signature,
                 input_example=X_train.head(5),
                 serialization_format="skops",
