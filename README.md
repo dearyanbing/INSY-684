@@ -44,8 +44,8 @@ flowchart LR
 flowchart TD
     A[IBM Telco Customer Churn<br/>7,043 customers] -->|80% training| B[Select the model]
     A -->|20% held out for final evaluation| F
-    B -->|5-fold CV, compare by PR-AUC| C[Logistic regression]
-    C -->|minimize cost on out-of-fold scores| D[Send an offer if score >= 0.45]
+    B -->|5-fold CV, compare by PR-AUC| C[Select best of LR, RF, HistGradientBoosting]
+    C -->|fixed decision threshold 0.45| D[Send an offer if score >= 0.45]
     D --> F[Evaluate on 1,409 customers]
 ```
 
@@ -74,17 +74,35 @@ pip install -e .
 
 python scripts/download_data.py  # no Kaggle account needed
 pytest                           # unit tests
-python -m churn.train            # 3 models, picks the best by CV PR-AUC
-mlflow ui --backend-store-uri sqlite:///mlflow.db
+make compare                     # logs LR, RF, and gradient boosting; registers the CV winner
+make mlflow-ui                   # local UI on http://127.0.0.1:5000 (SQLite)
 ```
 
-Then open http://127.0.0.1:5000 to see the runs under the `telco-churn` experiment and the registered model `telco-churn-classifier` (alias `champion`) under Models.
+Open http://127.0.0.1:5000 to see the runs under the `telco-churn` experiment and the registered model `telco-churn-classifier` (alias `champion`) under Models. Keep the UI command running in its terminal.
+
+To run MLflow as a persistent local Compose service instead, use:
+
+```bash
+make mlflow-compose-up
+MLFLOW_TRACKING_URI=http://127.0.0.1:5000 make compare
+```
+
+The Compose server also provides the UI at http://127.0.0.1:5000. Stop it with `make mlflow-compose-down`. The container stores its database and model artifacts in a named Docker volume.
+
+The Prefect training flow validates data before training:
+
+```bash
+python flows/training_flow.py
+```
+
+Monitoring code should call `retrain_on_drift(drift_share=...)` with the drift share reported by Evidently; the default retraining threshold is 0.30. The flow skips training below that threshold and trains/registers a new `@champion` when it is reached.
 
 ## Data notes
 
 - `TotalCharges` comes in as text because 11 new customers (tenure 0) have a blank value. They haven't been billed yet, so we set it to 0 instead of imputing a median.
 - `customerID` is dropped since it is only an identifier.
 - All preprocessing is inside the sklearn Pipeline, so it is fitted on training folds only and nothing leaks from the test set.
+- MLflow stores our scikit-learn pipelines with skops. The explicit allowlist covers NumPy dtype and the tree-storage classes used by our candidate models; only load artifacts from trusted project runs because tree-storage objects are intentionally allowed for these internally produced models.
 
 ## How we work
 
@@ -94,9 +112,10 @@ Then open http://127.0.0.1:5000 to see the runs under the `telco-churn` experime
 
 Feature branches:
 
-- `feature/mlflow-experiments` (Cara)
-- `feature/prefect-training-flow`
-- `feature/frontend`
-- `feature/monitoring` (Alex) - Evidently + PostgreSQL
-- `feature/grafana-dashboard` - Prometheus + Grafana
-- `feature/traffic-simulator` - drift injection
+- `feature/docker-compose` (Esteban)
+- `feature/architecture-diagram` (Liza) - README diagram and traffic simulator
+- `feature/mlflow-experiments` (Yanbing)
+- `feature/prefect-training-flow` (Yanbing)
+- `feature/frontend` (Asma)
+- `feature/monitoring` (Fatima) - Evidently + PostgreSQL
+- `feature/grafana-dashboard` (Alex) - Prometheus + Grafana

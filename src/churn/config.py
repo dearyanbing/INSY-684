@@ -1,4 +1,5 @@
 """Project-wide settings: paths, column lists and MLflow names."""
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +42,10 @@ CV_FOLDS = 5
 # From the course 1 project: send a retention offer if score >= 0.45
 # (threshold chosen by minimizing cost on out-of-fold scores)
 DECISION_THRESHOLD = 0.45
+DRIFT_SHARE_THRESHOLD = 0.3
 
-MLFLOW_TRACKING_URI = f"sqlite:///{PROJECT_ROOT / 'mlflow.db'}"
+MLFLOW_TRACKING_URI = os.getenv(
+    "MLFLOW_TRACKING_URI", f"sqlite:///{PROJECT_ROOT / 'mlflow.db'}"
+)
 MLFLOW_EXPERIMENT = "telco-churn"
 REGISTERED_MODEL_NAME = "telco-churn-classifier"

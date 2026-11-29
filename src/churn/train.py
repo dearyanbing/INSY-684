@@ -10,6 +10,7 @@ Usage:
 """
 import mlflow
 import mlflow.sklearn
+import pandas as pd
 from mlflow import MlflowClient
 from mlflow.models import infer_signature
 
@@ -24,11 +25,11 @@ from churn.data import clean, load_raw, split
 from churn.models import build_pipeline, candidate_models, cv_pr_auc, evaluate
 
 
-def main() -> None:
+def main(cleaned_data: pd.DataFrame | None = None) -> None:
     mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     mlflow.set_experiment(MLFLOW_EXPERIMENT)
 
-    df = clean(load_raw())
+    df = clean(load_raw()) if cleaned_data is None else cleaned_data
     X_train, X_test, y_train, y_test = split(df)
 
     results = []
@@ -58,9 +59,15 @@ def main() -> None:
             signature = infer_signature(X_train, pipeline.predict_proba(X_train)[:, 1])
             model_info = mlflow.sklearn.log_model(
                 pipeline,
-                name="model",
+                name=name,
                 signature=signature,
                 input_example=X_train.head(5),
+                serialization_format="skops",
+                skops_trusted_types=[
+                    "numpy.dtype",
+                    "sklearn.tree._tree.Tree",
+                    "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor",
+                ],
             )
 
             print(f"{name:25s} CV PR-AUC = {cv_mean:.4f} (+/- {cv_std:.4f})")
