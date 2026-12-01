@@ -1,0 +1,195 @@
+"""Prediction API for the Telco churn model.
+
+Endpoints
+    GET  /health          is the API up, and is a model loaded?
+    POST /predict         one customer  -> churn probability + send_offer
+    POST /predict/batch   list of customers -> one result per customer
+    GET  /metrics         Prometheus metrics (scraped by monitoring/prometheus.yml)
+
+The model is the registered @champion in MLflow (MODEL_URI). Every prediction is
+logged to PostgreSQL when DATABASE_URL is set (churn.prediction_log), and counted
+in the Prometheus metrics (churn.metrics) that the Grafana dashboard reads.
+
+Run locally:
+    uvicorn churn.api:app --reload --port 8000     then open http://localhost:8000/docs
+In docker compose the `api` service runs this file (docker/api.Dockerfile).
+"""
+from __future__ import annotations
+
+import logging
+import os
+import time
+from contextlib import asynccontextmanager
+from typing import Literal
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from pydantic import BaseModel, Field
+
+from churn.config import (
+    DECISION_THRESHOLD,
+    FEATURE_COLS,
+    MLFLOW_TRACKING_URI,
+    REGISTERED_MODEL_NAME,
+)
+from churn.metrics import record_prediction
+from churn.prediction_log import get_engine, log_predictions
+
+log = logging.getLogger(__name__)
+
+MODEL_URI = os.getenv("MODEL_URI", f"models:/{REGISTERED_MODEL_NAME}@champion")
+
+# Filled at startup; the model is loaded again on the next request if MLflow
+# wasn't ready yet (e.g. no @champion registered when the container started).
+_state: dict = {"model": None, "model_version": None, "engine": None}
+
+
+class Customer(BaseModel):
+    """One customer, with the same 19 columns the model was trained on.
+    Allowed values follow the IBM Telco data and monitoring/schema.sql."""
+
+    gender: Literal["Female", "Male"]
+    SeniorCitizen: int = Field(ge=0, le=1)
+    Partner: Literal["Yes", "No"]
+    Dependents: Literal["Yes", "No"]
+    tenure: int = Field(ge=0, le=120, description="months with the company")
+    PhoneService: Literal["Yes", "No"]
+    MultipleLines: Literal["Yes", "No", "No phone service"]
+    InternetService: Literal["DSL", "Fiber optic", "No"]
+    OnlineSecurity: Literal["Yes", "No", "No internet service"]
+    OnlineBackup: Literal["Yes", "No", "No internet service"]
+    DeviceProtection: Literal["Yes", "No", "No internet service"]
+    TechSupport: Literal["Yes", "No", "No internet service"]
+    StreamingTV: Literal["Yes", "No", "No internet service"]
+    StreamingMovies: Literal["Yes", "No", "No internet service"]
+    Contract: Literal["Month-to-month", "One year", "Two year"]
+    PaperlessBilling: Literal["Yes", "No"]
+    PaymentMethod: Literal[
+        "Electronic check",
+        "Mailed check",
+        "Bank transfer (automatic)",
+        "Credit card (automatic)",
+    ]
+    MonthlyCharges: float = Field(ge=0)
+    TotalCharges: float | None = Field(
+        default=None, ge=0, description="leave empty for a new customer (treated as 0)"
+    )
+
+
+class Prediction(BaseModel):
+    churn_probability: float
+    send_offer: bool
+    threshold: float
+    model_version: str
+
+
+class BatchPrediction(BaseModel):
+    predictions: list[Prediction]
+
+
+def load_model():
+    """Load the @champion sklearn pipeline from MLflow. Returns (model, version label)."""
+    import mlflow
+    import mlflow.sklearn
+
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+    model = mlflow.sklearn.load_model(MODEL_URI)
+
+    version = MODEL_URI
+    try:  # nicer label for the logs and the dashboard, e.g. "telco-churn-classifier v3"
+        name, alias = MODEL_URI.removeprefix("models:/").split("@")
+        mv = mlflow.MlflowClient().get_model_version_by_alias(name, alias)
+        version = f"{name} v{mv.version}"
+    except Exception:
+        pass
+    return model, version
+
+
+def _get_model():
+    if _state["model"] is None:
+        try:
+            _state["model"], _state["model_version"] = load_model()
+            log.info("Loaded model %s", _state["model_version"])
+        except Exception as exc:
+            log.warning("Model not available from %s: %s", MODEL_URI, exc)
+            raise HTTPException(
+                status_code=503,
+                detail=f"Model not available yet ({MODEL_URI}). Train and register a "
+                "@champion model first, e.g. python -m churn.train",
+            ) from exc
+    return _state["model"]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _state["engine"] = get_engine()  # None when DATABASE_URL is not set
+    try:
+        _get_model()
+    except HTTPException:
+        pass  # keep the API up; /predict retries loading
+    yield
+
+
+app = FastAPI(
+    title="Telco churn prediction API",
+    description="Scores customers with the @champion model and decides who gets a retention offer.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+def _score(customers: list[Customer], endpoint: str) -> list[Prediction]:
+    model = _get_model()
+    start = time.perf_counter()
+
+    df = pd.DataFrame([c.model_dump() for c in customers])[FEATURE_COLS]
+    # Same rule as data.clean(): a blank TotalCharges means a new customer, so 0
+    df["TotalCharges"] = df["TotalCharges"].fillna(0.0).astype(float)
+    scores = model.predict_proba(df)[:, 1]
+
+    latency = (time.perf_counter() - start) / len(customers)
+    version = _state["model_version"] or MODEL_URI
+    results = []
+    for score in scores:
+        decision = record_prediction(float(score), latency)
+        results.append(
+            Prediction(
+                churn_probability=round(float(score), 4),
+                send_offer=decision == "offer",
+                threshold=DECISION_THRESHOLD,
+                model_version=version,
+            )
+        )
+
+    log_predictions(_state["engine"], df, scores, model_version=version, endpoint=endpoint)
+    return results
+
+
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "model_loaded": _state["model"] is not None,
+        "model_uri": MODEL_URI,
+        "model_version": _state["model_version"],
+        "prediction_logging": _state["engine"] is not None,
+    }
+
+
+@app.post("/predict", response_model=Prediction)
+def predict(customer: Customer):
+    return _score([customer], endpoint="/predict")[0]
+
+
+@app.post("/predict/batch", response_model=BatchPrediction)
+def predict_batch(customers: list[Customer]):
+    if not customers:
+        raise HTTPException(status_code=422, detail="Send at least one customer")
+    return BatchPrediction(predictions=_score(customers, endpoint="/predict/batch"))
+
+
+@app.get("/metrics")
+def metrics():
+    """Prometheus metrics in text format."""
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
