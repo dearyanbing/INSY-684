@@ -1,13 +1,7 @@
 """Prometheus metrics for the prediction API.
 
-The API (src/churn/api.py) only needs two things:
-
-    from prometheus_client import make_asgi_app
-    from churn.metrics import record_prediction
-
-    app.mount("/metrics", make_asgi_app())   # Prometheus scrapes this
-    ...
-    record_prediction(score, latency_seconds) # call once per prediction
+The API (src/churn/api.py) calls record_prediction(score, latency_seconds) once per
+prediction and serves everything at GET /metrics, which Prometheus scrapes.
 
 Grafana then reads these from Prometheus (see monitoring/prometheus.yml).
 """
