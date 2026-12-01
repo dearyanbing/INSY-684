@@ -1,0 +1,115 @@
+"""Unit tests for the prediction API. A fake model stands in for the MLflow
+@champion, so these run in CI without an MLflow server or a database."""
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from churn import api
+
+CUSTOMER = {
+    "gender": "Female",
+    "SeniorCitizen": 0,
+    "Partner": "Yes",
+    "Dependents": "No",
+    "tenure": 12,
+    "PhoneService": "Yes",
+    "MultipleLines": "No",
+    "InternetService": "Fiber optic",
+    "OnlineSecurity": "No",
+    "OnlineBackup": "Yes",
+    "DeviceProtection": "No",
+    "TechSupport": "No",
+    "StreamingTV": "Yes",
+    "StreamingMovies": "No",
+    "Contract": "Month-to-month",
+    "PaperlessBilling": "Yes",
+    "PaymentMethod": "Electronic check",
+    "MonthlyCharges": 85.5,
+    "TotalCharges": 1026.0,
+}
+
+
+class FakeModel:
+    """Returns the same churn probability for every customer and remembers its input."""
+
+    def __init__(self, p):
+        self.p = p
+        self.last_input = None
+
+    def predict_proba(self, X):
+        self.last_input = X.copy()
+        return np.column_stack([np.full(len(X), 1 - self.p), np.full(len(X), self.p)])
+
+
+@pytest.fixture
+def client(monkeypatch):
+    def use_model(p):
+        model = FakeModel(p)
+        monkeypatch.setitem(api._state, "model", model)
+        monkeypatch.setitem(api._state, "model_version", "test-model v1")
+        monkeypatch.setitem(api._state, "engine", None)
+        return model
+
+    c = TestClient(api.app)  # no `with`: skips startup, so no MLflow needed
+    c.use_model = use_model
+    return c
+
+
+def test_health(client):
+    client.use_model(0.5)
+    body = client.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["model_loaded"] is True
+
+
+def test_high_risk_customer_gets_offer(client):
+    client.use_model(0.8)
+    body = client.post("/predict", json=CUSTOMER).json()
+    assert body["churn_probability"] == 0.8
+    assert body["send_offer"] is True
+    assert body["threshold"] == 0.45
+    assert body["model_version"] == "test-model v1"
+
+
+def test_low_risk_customer_gets_no_offer(client):
+    client.use_model(0.2)
+    assert client.post("/predict", json=CUSTOMER).json()["send_offer"] is False
+
+
+def test_missing_total_charges_treated_as_zero(client):
+    model = client.use_model(0.5)
+    new_customer = {**CUSTOMER, "tenure": 0}
+    new_customer.pop("TotalCharges")
+    assert client.post("/predict", json=new_customer).status_code == 200
+    assert model.last_input["TotalCharges"].iloc[0] == 0.0
+
+
+def test_invalid_input_rejected(client):
+    client.use_model(0.5)
+    assert client.post("/predict", json={**CUSTOMER, "Contract": "Weekly"}).status_code == 422
+    assert client.post("/predict", json={**CUSTOMER, "tenure": -3}).status_code == 422
+
+
+def test_batch(client):
+    client.use_model(0.6)
+    body = client.post("/predict/batch", json=[CUSTOMER, CUSTOMER, CUSTOMER]).json()
+    assert len(body["predictions"]) == 3
+    assert all(p["send_offer"] for p in body["predictions"])
+
+
+def test_no_model_returns_503(client, monkeypatch):
+    monkeypatch.setitem(api._state, "model", None)
+
+    def fail():
+        raise RuntimeError("no @champion registered")
+
+    monkeypatch.setattr(api, "load_model", fail)
+    assert client.post("/predict", json=CUSTOMER).status_code == 503
+
+
+def test_metrics_endpoint_counts_predictions(client):
+    client.use_model(0.9)
+    client.post("/predict", json=CUSTOMER)
+    text = client.get("/metrics").text
+    assert "churn_predictions_total" in text
+    assert "churn_prediction_score_bucket" in text

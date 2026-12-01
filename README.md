@@ -127,6 +127,21 @@ python flows/training_flow.py
 
 Monitoring code should call `retrain_on_drift(drift_share=...)` with the drift share reported by Evidently; the default retraining threshold is 0.30. The flow skips training below that threshold and trains/registers a new `@champion` when it is reached.
 
+### Prediction API
+
+`src/churn/api.py` (FastAPI) serves the `@champion` model. Train and register a model first, then:
+
+```bash
+uvicorn churn.api:app --reload --port 8000   # docs at http://localhost:8000/docs
+```
+
+- `GET /health`: whether a model is loaded and prediction logging is on
+- `POST /predict`: one customer (the 19 dataset columns) -> `churn_probability`, `send_offer` (score >= 0.45)
+- `POST /predict/batch`: a list of customers
+- `GET /metrics`: Prometheus metrics (prediction count by decision, score distribution, latency), scraped by `monitoring/prometheus.yml` for Grafana
+
+The model comes from `MODEL_URI` (default `models:/telco-churn-classifier@champion`). If `DATABASE_URL` is set, every prediction is also logged to the PostgreSQL `predictions` table for the Evidently drift report. In Docker Compose the `api` service sets both.
+
 ## Data notes
 
 - `TotalCharges` comes in as text because 11 new customers (tenure 0) have a blank value. They haven't been billed yet, so we set it to 0 instead of imputing a median.
