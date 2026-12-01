@@ -42,6 +42,7 @@ CV_FOLDS = 5
 # From the course 1 project: send a retention offer if score >= 0.45
 # (threshold chosen by minimizing cost on out-of-fold scores)
 DECISION_THRESHOLD = 0.45
+DRIFT_SHARE_THRESHOLD = 0.3
 
 # Local SQLite file by default; docker compose sets MLFLOW_TRACKING_URI to the MLflow server
 MLFLOW_TRACKING_URI = os.getenv(
