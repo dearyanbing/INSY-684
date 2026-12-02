@@ -104,7 +104,27 @@ def test_no_model_returns_503(client, monkeypatch):
         raise RuntimeError("no @champion registered")
 
     monkeypatch.setattr(api, "load_model", fail)
-    assert client.post("/predict", json=CUSTOMER).status_code == 503
+    resp = client.post("/predict", json=CUSTOMER)
+    assert resp.status_code == 503
+    assert "no @champion registered" in resp.json()["detail"]  # real reason is shown
+
+
+def test_load_model_passes_skops_trusted_types(monkeypatch):
+    """The champion is saved with skops, which needs the same allowlist to load."""
+    import mlflow
+    import mlflow.sklearn
+
+    seen = {}
+
+    def fake_load(uri, **kwargs):
+        seen.update(kwargs)
+        return FakeModel(0.5)
+
+    monkeypatch.setattr(mlflow.sklearn, "load_model", fake_load)
+    monkeypatch.setattr(mlflow, "MlflowClient", lambda: None)  # skip the version lookup
+    model, _ = api.load_model()
+    assert isinstance(model, FakeModel)
+    assert "numpy.dtype" in seen["skops_trusted_types"]
 
 
 def test_metrics_endpoint_counts_predictions(client):
