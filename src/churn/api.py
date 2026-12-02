@@ -88,13 +88,28 @@ class BatchPrediction(BaseModel):
     predictions: list[Prediction]
 
 
+# train.py saves the pipelines with skops, which refuses to load any type that is
+# not explicitly trusted. Loading needs the same allowlist that saving used.
+SKOPS_TRUSTED_TYPES = [
+    "numpy.dtype",
+    "sklearn.tree._tree.Tree",
+    "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor",
+]
+
+
 def load_model():
     """Load the @champion sklearn pipeline from MLflow. Returns (model, version label)."""
     import mlflow
     import mlflow.sklearn
 
     mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
-    model = mlflow.sklearn.load_model(MODEL_URI)
+    try:
+        model = mlflow.sklearn.load_model(MODEL_URI, skops_trusted_types=SKOPS_TRUSTED_TYPES)
+    except TypeError as exc:
+        # MLflow versions without skops support don't take this argument
+        if "skops_trusted_types" not in str(exc):
+            raise
+        model = mlflow.sklearn.load_model(MODEL_URI)
 
     version = MODEL_URI
     try:  # nicer label for the logs and the dashboard, e.g. "telco-churn-classifier v3"
@@ -113,10 +128,11 @@ def _get_model():
             log.info("Loaded model %s", _state["model_version"])
         except Exception as exc:
             log.warning("Model not available from %s: %s", MODEL_URI, exc)
+            reason = f"{type(exc).__name__}: {exc}"[:500]
             raise HTTPException(
                 status_code=503,
-                detail=f"Model not available yet ({MODEL_URI}). Train and register a "
-                "@champion model first, e.g. python -m churn.train",
+                detail=f"Could not load the model {MODEL_URI} ({reason}). If no "
+                "@champion is registered yet, train one first, e.g. python -m churn.train",
             ) from exc
     return _state["model"]
 
