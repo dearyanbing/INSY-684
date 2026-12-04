@@ -4,6 +4,7 @@ Endpoints
     GET  /health          is the API up, and is a model loaded?
     POST /predict         one customer  -> churn probability + send_offer
     POST /predict/batch   list of customers -> one result per customer
+    POST /feedback        the real outcome for an earlier /predict (fills actual_churn)
     GET  /metrics         Prometheus metrics (scraped by monitoring/prometheus.yml)
 
 The model is the registered @champion in MLflow (MODEL_URI). Every prediction is
@@ -19,6 +20,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -34,7 +36,7 @@ from churn.config import (
     REGISTERED_MODEL_NAME,
 )
 from churn.metrics import MODEL_LOADED, record_prediction, record_request
-from churn.prediction_log import get_engine, log_predictions
+from churn.prediction_log import get_engine, label_prediction, log_predictions
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +84,14 @@ class Prediction(BaseModel):
     send_offer: bool
     threshold: float
     model_version: str
+    request_id: str = Field(
+        description="send this to POST /feedback once the real outcome is known"
+    )
+
+
+class Feedback(BaseModel):
+    request_id: uuid.UUID
+    actual_churn: bool = Field(description="did the customer actually churn?")
 
 
 class BatchPrediction(BaseModel):
@@ -184,6 +194,7 @@ def _score(customers: list[Customer], endpoint: str) -> list[Prediction]:
 
     latency = (time.perf_counter() - start) / len(customers)
     version = _state["model_version"] or MODEL_URI
+    request_id = uuid.uuid4()  # one per API call; logged with every row
     results = []
     for score in scores:
         decision = record_prediction(float(score), latency)
@@ -193,10 +204,14 @@ def _score(customers: list[Customer], endpoint: str) -> list[Prediction]:
                 send_offer=decision == "offer",
                 threshold=DECISION_THRESHOLD,
                 model_version=version,
+                request_id=str(request_id),
             )
         )
 
-    log_predictions(_state["engine"], df, scores, model_version=version, endpoint=endpoint)
+    log_predictions(
+        _state["engine"], df, scores,
+        model_version=version, endpoint=endpoint, request_id=request_id,
+    )
     return results
 
 
@@ -221,6 +236,22 @@ def predict_batch(customers: list[Customer]):
     if not customers:
         raise HTTPException(status_code=422, detail="Send at least one customer")
     return BatchPrediction(predictions=_score(customers, endpoint="/predict/batch"))
+
+
+@app.post("/feedback")
+def feedback(fb: Feedback):
+    """Record whether the customer from an earlier /predict really churned."""
+    if _state["engine"] is None:
+        raise HTTPException(status_code=503, detail="Prediction logging is off (no DATABASE_URL)")
+    try:
+        updated = label_prediction(_state["engine"], fb.request_id, fb.actual_churn)
+    except ValueError as exc:  # a /predict/batch request
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if updated == 0:
+        raise HTTPException(
+            status_code=404, detail=f"No logged prediction with request_id {fb.request_id}"
+        )
+    return {"request_id": str(fb.request_id), "actual_churn": fb.actual_churn}
 
 
 @app.get("/metrics")
