@@ -59,6 +59,17 @@ jobs:
           MLFLOW_URL: http://localhost:5001
         run: pytest -m integration -v
 
+      - name: Smoke test (API with the champion just registered, Prometheus, Grafana)
+        run: |
+          curl -sf http://localhost:8000/health
+          curl -sf -X POST http://localhost:8000/predict \
+            -H "Content-Type: application/json" -d @tests/integration/sample_customer.json
+          curl -sf http://localhost:8000/metrics | grep churn_predictions_total
+          curl -sf http://localhost:9090/-/ready
+          curl -sf "http://localhost:9090/api/v1/rules" | grep ChurnOfferRateHigh
+          curl -sf http://localhost:3000/api/health
+          curl -sf "http://localhost:3000/api/dashboards/uid/telco-churn-api" > /dev/null
+
       - name: Show container logs on failure
         if: failure()
         run: docker compose logs

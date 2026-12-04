@@ -1,9 +1,13 @@
-# Local stack: MLflow server, PostgreSQL (prediction log) and the prediction API.
-# Evidently, Prometheus, Grafana, the frontend and the traffic simulator get added
-# here as their branches land.
+# Local stack: MLflow server, PostgreSQL (prediction log), the prediction API,
+# Prometheus and Grafana. The frontend and the traffic simulator get added here
+# as their branches land.
 #
-#   docker compose up -d --build --wait        start MLflow (http://localhost:5001) + PostgreSQL (localhost:5433)
-#   docker compose --profile api up -d --build start MLflow + API (http://localhost:8000/docs)
+#   docker compose up -d --build --wait        start everything:
+#       MLflow      http://localhost:5001
+#       API         http://localhost:8000/docs
+#       Prometheus  http://localhost:9090      (alerts: /alerts)
+#       Grafana     http://localhost:3000      (dashboard "Telco churn - prediction API", login admin/admin)
+#       PostgreSQL  localhost:5433
 #   docker compose logs -f                     follow logs
 #   docker compose down                        stop (add -v to also delete MLflow data)
 #
@@ -55,8 +59,6 @@ services:
       retries: 20
 
   api:
-    # Behind a profile until src/churn/api.py exists; remove `profiles` once it lands.
-    profiles: ["api"]
     build:
       context: .
       dockerfile: docker/api.Dockerfile
@@ -72,6 +74,34 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - api
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin  # local development only
+      GF_AUTH_ANONYMOUS_ENABLED: "true"  # view dashboards without logging in
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      # datasource (Prometheus) and dashboard are provisioned from the repo, no clicking needed
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
 
 volumes:
   mlflow-data:
