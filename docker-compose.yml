@@ -72,7 +72,17 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-
+  frontend:
+    profiles: ["api"]
+    build:
+      context: ./frontend
+    image: telco-churn-frontend:latest
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      - api
 volumes:
   mlflow-data:
   postgres-data:
