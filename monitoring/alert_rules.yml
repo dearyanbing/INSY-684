@@ -45,3 +45,15 @@ groups:
           severity: warning
         annotations:
           summary: "95th percentile prediction time above 0.5 s"
+
+      # More than 5% of requests fail (bad input = 4xx, crashes or no model = 5xx).
+      - alert: ChurnApiErrorRateHigh
+        expr: |
+          sum(rate(churn_api_errors_total[5m]))
+            / sum(rate(churn_api_requests_total{endpoint!="/metrics"}[5m])) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 5% of API requests fail (5 min window)"
+          description: "See churn_api_errors_total by endpoint and status to find the cause."
