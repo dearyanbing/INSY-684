@@ -42,7 +42,7 @@ ERRORS = Counter(
 
 # Only these paths get their own label; anything else (typos, scanners) is "other",
 # so a flood of random URLs can't create thousands of time series.
-KNOWN_ENDPOINTS = {"/health", "/predict", "/predict/batch", "/metrics"}
+KNOWN_ENDPOINTS = {"/health", "/predict", "/predict/batch", "/feedback", "/metrics"}
 
 MODEL_LOADED = Gauge(
     "churn_model_loaded",
