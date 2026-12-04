@@ -112,7 +112,19 @@ services:
       - "3000:3000"
     depends_on:
       - prometheus
-      
+
+  simulator:
+    profiles: ["simulate"]
+    build:
+      context: .
+      dockerfile: simulator/Dockerfile
+    environment:
+      API_URL: http://api:8000
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      - api
+
 volumes:
   mlflow-data:
   postgres-data:
