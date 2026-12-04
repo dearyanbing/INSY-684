@@ -23,7 +23,7 @@ from contextlib import asynccontextmanager
 from typing import Literal
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
@@ -33,7 +33,7 @@ from churn.config import (
     MLFLOW_TRACKING_URI,
     REGISTERED_MODEL_NAME,
 )
-from churn.metrics import MODEL_LOADED, record_prediction
+from churn.metrics import MODEL_LOADED, record_prediction, record_request
 from churn.prediction_log import get_engine, log_predictions
 
 log = logging.getLogger(__name__)
@@ -159,6 +159,18 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def count_requests(request: Request, call_next):
+    """Count every request (and every 4xx/5xx as an error) for Prometheus."""
+    try:
+        response = await call_next(request)
+    except Exception:
+        record_request(request.url.path, 500)  # unhandled crash
+        raise
+    record_request(request.url.path, response.status_code)
+    return response
 
 
 def _score(customers: list[Customer], endpoint: str) -> list[Prediction]:
