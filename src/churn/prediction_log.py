@@ -36,6 +36,7 @@ from sqlalchemy import (
     func,
     insert,
     select,
+    update,
 )
 
 from churn.config import DECISION_THRESHOLD, FEATURE_COLS
@@ -119,6 +120,7 @@ def to_rows(
     model_version: str,
     threshold: float = DECISION_THRESHOLD,
     endpoint: str = "/predict",
+    request_id: uuid.UUID | None = None,
 ) -> list[dict]:
     """Turn model inputs + scores into rows for the predictions table."""
     if len(customers) != len(scores):
@@ -130,7 +132,9 @@ def to_rows(
     df = df.rename(columns=COLUMN_MAP)
     df = df.astype(object).where(df.notna(), None)  # NaN -> NULL
 
-    request_id = uuid.uuid4()  # one id per API call, shared by a batch
+    # one id per API call, shared by a batch; the API passes its own so it can
+    # return it to the caller, who later sends the real outcome to /feedback
+    request_id = request_id or uuid.uuid4()
     rows = []
     for record, score in zip(df.to_dict(orient="records"), scores):
         score = float(score)
@@ -177,3 +181,32 @@ def load_logged_inputs(
     with engine.connect() as conn:
         df = pd.read_sql(query, conn)
     return df.rename(columns={v: k for k, v in COLUMN_MAP.items()})
+
+
+def label_prediction(engine: Engine | None, request_id, actual_churn: bool) -> int:
+    """Store the real outcome (did the customer churn?) for one logged /predict call.
+
+    Real churn is only known later, so it is filled in after the prediction. This is
+    what lets the drift report measure model performance (recall, precision, ...).
+    Returns the number of rows updated: 0 if the request_id is unknown or logging
+    is off. A /predict/batch call has several rows under one request_id, so it is
+    rejected (ValueError) instead of giving every customer the same label.
+    """
+    if engine is None:
+        return 0
+    request_id = uuid.UUID(str(request_id))
+    match = predictions.c.request_id == request_id
+    with engine.begin() as conn:
+        n = conn.execute(select(func.count()).select_from(predictions).where(match)).scalar_one()
+        if n > 1:
+            raise ValueError(
+                f"request {request_id} scored {n} customers; label /predict calls one by one"
+            )
+        if n == 0:
+            return 0
+        conn.execute(
+            update(predictions)
+            .where(match)
+            .values(actual_churn=bool(actual_churn), labeled_at=func.now())
+        )
+    return n

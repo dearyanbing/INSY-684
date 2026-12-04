@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from drift import SCENARIOS, apply_drift, to_requests  # noqa: E402
+from drift import SCENARIOS, apply_drift, churn_labels, to_requests  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA = ROOT / "data" / "Telco-Customer-Churn.csv"
@@ -36,21 +36,30 @@ def parse_args():
     p.add_argument("--drift-after", type=int, default=0, help="normal requests before drift starts")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--dry-run", action="store_true", help="print requests instead of sending")
+    p.add_argument("--no-feedback", action="store_true",
+                   help="don't send the real churn label to /feedback after each prediction")
     return p.parse_args()
 
 
 def build_traffic(df: pd.DataFrame, n: int, drift: str | None, drift_after: int,
-                  rng: np.random.Generator) -> list[tuple[str, dict]]:
-    """List of (phase, request body). Phase is 'normal' or the drift scenario name."""
+                  rng: np.random.Generator) -> list[tuple[str, dict, bool | None]]:
+    """List of (phase, request body, real churn label).
+
+    Phase is 'normal' or the drift scenario name. The label comes from the CSV's
+    Churn column (None if there is none); the simulator sends it to /feedback after
+    the prediction, the way a real outcome arrives some time after scoring.
+    """
     sample = df.sample(n=n, replace=True, random_state=int(rng.integers(1_000_000)))
     sample = sample.reset_index(drop=True)
+    labels = churn_labels(sample)
     if not drift:
-        return [("normal", r) for r in to_requests(sample)]
+        return [("normal", r, y) for r, y in zip(to_requests(sample), labels)]
 
     cut = min(drift_after, n)
     normal = to_requests(sample.iloc[:cut])
     drifted = to_requests(apply_drift(sample.iloc[cut:], drift, rng))
-    return [("normal", r) for r in normal] + [(drift, r) for r in drifted]
+    phases = ["normal"] * len(normal) + [drift] * len(drifted)
+    return list(zip(phases, normal + drifted, labels))
 
 
 def main() -> None:
@@ -60,19 +69,27 @@ def main() -> None:
     traffic = build_traffic(df, args.n, args.drift, args.drift_after, rng)
 
     if args.dry_run:
-        for phase, body in traffic:
-            print(phase, json.dumps(body))
+        for phase, body, label in traffic:
+            print(phase, label, json.dumps(body))
         return
 
     import requests  # only needed when actually sending
 
-    sent = failed = offers = 0
-    for i, (phase, body) in enumerate(traffic, 1):
+    sent = failed = offers = labeled = 0
+    for i, (phase, body, label) in enumerate(traffic, 1):
         try:
             resp = requests.post(f"{args.api_url}/predict", json=body, timeout=10)
             resp.raise_for_status()
-            offers += bool(resp.json().get("send_offer"))
+            result = resp.json()
+            offers += bool(result.get("send_offer"))
             sent += 1
+            if label is not None and not args.no_feedback and result.get("request_id"):
+                fb = requests.post(
+                    f"{args.api_url}/feedback",
+                    json={"request_id": result["request_id"], "actual_churn": label},
+                    timeout=10,
+                )
+                labeled += fb.ok
         except requests.RequestException as err:
             failed += 1
             print(f"[{i}] {phase}: request failed: {err}", file=sys.stderr)
@@ -80,7 +97,7 @@ def main() -> None:
             print(f"{i}/{len(traffic)} sent ({phase}), offers so far: {offers}")
         time.sleep(1 / args.rate)
 
-    print(f"Done: {sent} ok, {failed} failed, {offers} offers")
+    print(f"Done: {sent} ok, {failed} failed, {offers} offers, {labeled} labeled")
 
 
 if __name__ == "__main__":

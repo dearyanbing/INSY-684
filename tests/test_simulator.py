@@ -7,7 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "simulator"))
 
 from churn.config import FEATURE_COLS  # noqa: E402
-from drift import apply_drift, to_requests  # noqa: E402
+from drift import apply_drift, churn_labels, to_requests  # noqa: E402
 from simulate import build_traffic  # noqa: E402
 
 
@@ -54,6 +54,19 @@ def test_unknown_scenario_rejected(raw_df, rng):
 
 def test_traffic_switches_to_drift_after_cutoff(raw_df, rng):
     traffic = build_traffic(raw_df, n=50, drift="price_hike", drift_after=30, rng=rng)
-    phases = [phase for phase, _ in traffic]
+    phases = [phase for phase, _, _ in traffic]
     assert phases[:30] == ["normal"] * 30
     assert phases[30:] == ["price_hike"] * 20
+
+
+def test_traffic_carries_the_real_churn_label(raw_df, rng):
+    traffic = build_traffic(raw_df, n=50, drift="price_hike", drift_after=30, rng=rng)
+    labels = [label for _, _, label in traffic]
+    assert all(isinstance(y, bool) for y in labels)
+    assert "Churn" not in traffic[0][1]  # the label is never sent to /predict
+
+
+def test_churn_labels_from_csv_column(raw_df):
+    labels = churn_labels(raw_df)
+    assert labels == (raw_df["Churn"] == "Yes").tolist()
+    assert churn_labels(raw_df.drop(columns="Churn")) == [None] * len(raw_df)
