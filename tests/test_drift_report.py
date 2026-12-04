@@ -4,7 +4,14 @@ import pandas as pd
 import pytest
 
 from churn.data import clean
-from churn.drift_report import run_drift
+from churn.drift_report import (
+    create_table,
+    load_metrics,
+    run_drift,
+    run_performance,
+    save_metrics,
+)
+from churn.prediction_log import get_engine
 
 
 @pytest.fixture
@@ -62,3 +69,71 @@ def test_blank_total_charges_handled(reference):
     current["TotalCharges"] = current["TotalCharges"].astype(object)
     current.loc[:4, "TotalCharges"] = " "
     run_drift(reference, pd.DataFrame(current))  # should not raise
+
+
+def _logged(n=100, n_wrong=20, labeled=True):
+    """Fake logged predictions: the first n_wrong are wrong, the rest right."""
+    actual = np.array([True, False] * (n // 2))
+    prob = np.where(actual, 0.9, 0.1)
+    prob[:n_wrong] = 1 - prob[:n_wrong]  # flip -> wrong decision
+    return pd.DataFrame({
+        "churn_probability": prob,
+        "actual_churn": pd.array(actual if labeled else [None] * n, dtype="boolean"),
+    })
+
+
+def test_performance_matches_known_accuracy():
+    perf = run_performance(_logged(n=100, n_wrong=20))
+    assert perf["n_labeled"] == 100
+    assert perf["accuracy"] == pytest.approx(0.8)
+    assert 0 <= perf["recall"] <= 1 and 0 <= perf["f1"] <= 1
+
+
+def test_performance_needs_labels():
+    perf = run_performance(_logged(labeled=False))
+    assert perf == {"n_labeled": 0}  # nothing to measure until /feedback fills actual_churn
+
+
+def test_metrics_saved_and_read_back(tmp_path, reference):
+    engine = get_engine(f"sqlite:///{tmp_path / 'm.db'}")
+    create_table(engine)
+    summary = run_drift(reference, _resample(reference)) | run_performance(_logged())
+    summary["retrain_triggered"] = True
+    save_metrics(engine, summary, window_start="2026-12-01")
+
+    stored = load_metrics(engine)
+    assert len(stored) == 1
+    row = stored.iloc[0]
+    assert row["n_current"] == 200
+    assert row["share_drifted"] == pytest.approx(summary["share_drifted"])
+    assert row["accuracy"] == pytest.approx(0.8)
+    assert bool(row["retrain_triggered"]) is True
+
+
+def test_cli_saves_drift_and_performance_from_the_db(tmp_path, monkeypatch, raw_df, reference):
+    """End to end on SQLite: logged + labelled predictions -> --save -> drift_metrics row."""
+    import uuid
+
+    from churn import drift_report
+    from churn.config import FEATURE_COLS
+    from churn.prediction_log import create_table as create_predictions
+    from churn.prediction_log import label_prediction, log_predictions
+
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    engine = get_engine(url)
+    create_predictions(engine)
+    create_table(engine)
+    customers = raw_df[FEATURE_COLS]
+    for i in range(40):  # one /predict call per customer, then its real outcome
+        rid = uuid.uuid4()
+        log_predictions(engine, customers.iloc[[i]], [0.8], model_version="v1", request_id=rid)
+        label_prediction(engine, rid, raw_df["Churn"].iloc[i] == "Yes")
+
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setattr(drift_report, "reference_data", lambda: reference)
+    summary = drift_report.main(["--save", "--out", str(tmp_path / "r.html")])
+
+    assert summary["n_labeled"] == 40
+    assert "recall" in summary  # every prediction is "churn", so recall is 1.0
+    assert summary["recall"] == pytest.approx(1.0)
+    assert len(load_metrics(engine)) == 1
