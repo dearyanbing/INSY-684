@@ -142,6 +142,23 @@ uvicorn churn.api:app --reload --port 8000   # docs at http://localhost:8000/doc
 
 The model comes from `MODEL_URI` (default `models:/telco-churn-classifier@champion`). If `DATABASE_URL` is set, every prediction is also logged to the PostgreSQL `predictions` table for the Evidently drift report. In Docker Compose the `api` service sets both.
 
+### Live monitoring: Prometheus + Grafana
+
+`docker compose up -d --build --wait` also starts Prometheus (http://localhost:9090) and Grafana (http://localhost:3000, login admin/admin, or view without logging in). Prometheus scrapes the API's `/metrics` every 15 s. Grafana is provisioned from the repo (`monitoring/grafana/`), so the Prometheus data source and the dashboard **Telco churn - prediction API** are there on first start, no setup needed.
+
+The dashboard shows whether the API and model are up, predictions per minute split by offer / no offer, the offer rate, the average churn score, the score distribution and the 95th percentile latency.
+
+Alert rules live in `monitoring/alert_rules.yml` (Prometheus evaluates them; they show in Prometheus under Alerts and in Grafana under Alerting):
+
+- `ChurnApiDown`: the API can't be scraped for 1 minute
+- `ChurnModelNotLoaded`: the API is up but has no model, so `/predict` returns 503
+- `ChurnOfferRateHigh`: more than 60% of scored customers get an offer over 10 minutes. That is far above the 26.5% churn rate in the data, so it is an early sign that incoming customers no longer look like the training data (or the model changed). Response: run the Evidently drift report and, if drift is confirmed, retrain with `retrain_on_drift`
+- `ChurnPredictionSlow`: 95th percentile prediction time above 0.5 s
+
+To see the dashboard move, send traffic with the simulator (normal, then drifted) and watch the offer rate.
+
+Why these tools: Prometheus collects time-series metrics from the running API, and Grafana turns them into dashboards. Evidently answers "has the data changed?" in batch; this pair answers "what is the live service doing right now?".
+
 ## Data notes
 
 - `TotalCharges` comes in as text because 11 new customers (tenure 0) have a blank value. They haven't been billed yet, so we set it to 0 instead of imputing a median.
