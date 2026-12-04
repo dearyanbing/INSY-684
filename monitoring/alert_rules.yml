@@ -57,3 +57,14 @@ groups:
         annotations:
           summary: "More than 5% of API requests fail (5 min window)"
           description: "See churn_api_errors_total by endpoint and status to find the cause."
+
+      # Evidently found too many drifted input columns in the last 10 minutes.
+      # The monitor service starts the Prefect retraining flow when this happens.
+      - alert: ChurnDataDrift
+        expr: churn_drift_detected == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Data drift: customer inputs differ from the training data"
+          description: "See churn_drift_share and the drift_metrics table; retraining is triggered automatically (churn_retrains_total)."
