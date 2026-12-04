@@ -8,6 +8,12 @@ rule_files:
   - /etc/prometheus/alert_rules.yml
 
 scrape_configs:
+  # drift + model performance from the monitor service (src/churn/monitor.py)
+  - job_name: churn-monitor
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["monitor:8001"]
+
   - job_name: churn-api
     metrics_path: /metrics
     static_configs:
