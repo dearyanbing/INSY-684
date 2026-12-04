@@ -114,6 +114,7 @@ services:
       - prometheus
 
   simulator:
+    profiles: ["simulate"]
     build:
       context: .
       dockerfile: simulator/Dockerfile
