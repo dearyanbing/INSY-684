@@ -6,6 +6,7 @@ from churn.config import DECISION_THRESHOLD, FEATURE_COLS
 from churn.prediction_log import (
     create_table,
     get_engine,
+    label_prediction,
     load_logged_inputs,
     log_predictions,
     to_rows,
@@ -81,3 +82,31 @@ def test_compose_url_uses_psycopg3():
 def test_database_error_does_not_raise(tmp_path, customers):
     eng = get_engine(f"sqlite:///{tmp_path / 'empty.db'}")  # table never created
     assert log_predictions(eng, customers, SCORES, model_version="v1") == 0
+
+
+def test_label_prediction_fills_actual_churn(engine, customers):
+    import uuid
+
+    rid = uuid.uuid4()
+    log_predictions(engine, customers.head(1), SCORES[:1], model_version="v1", request_id=rid)
+    assert label_prediction(engine, rid, True) == 1
+    row = load_logged_inputs(engine).iloc[0]
+    assert bool(row["actual_churn"]) is True
+    assert row["labeled_at"] is not None
+
+
+def test_label_unknown_request_updates_nothing(engine):
+    import uuid
+
+    assert label_prediction(engine, uuid.uuid4(), False) == 0
+    assert label_prediction(None, uuid.uuid4(), False) == 0  # logging off
+
+
+def test_label_batch_request_is_rejected(engine, customers):
+    import uuid
+
+    rid = uuid.uuid4()
+    log_predictions(engine, customers, SCORES, model_version="v1", request_id=rid)
+    with pytest.raises(ValueError, match="one by one"):
+        label_prediction(engine, rid, True)
+    assert load_logged_inputs(engine)["actual_churn"].isna().all()
