@@ -107,6 +107,7 @@ def test_no_model_returns_503(client, monkeypatch):
     resp = client.post("/predict", json=CUSTOMER)
     assert resp.status_code == 503
     assert "no @champion registered" in resp.json()["detail"]  # real reason is shown
+    assert "churn_model_loaded 0.0" in client.get("/metrics").text  # alert can fire
 
 
 def test_load_model_passes_skops_trusted_types(monkeypatch):
@@ -125,6 +126,8 @@ def test_load_model_passes_skops_trusted_types(monkeypatch):
     model, _ = api.load_model()
     assert isinstance(model, FakeModel)
     assert "numpy.dtype" in seen["skops_trusted_types"]
+    # needed for a hist_gradient_boosting champion
+    assert "_loss.CyHalfBinomialLoss" in seen["skops_trusted_types"]
 
 
 def test_metrics_endpoint_counts_predictions(client):

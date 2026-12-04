@@ -5,7 +5,7 @@ prediction and serves everything at GET /metrics, which Prometheus scrapes.
 
 Grafana then reads these from Prometheus (see monitoring/prometheus.yml).
 """
-from prometheus_client import Counter, Histogram
+from prometheus_client import Counter, Gauge, Histogram
 
 from churn.config import DECISION_THRESHOLD
 
@@ -25,6 +25,11 @@ LATENCY = Histogram(
     "churn_prediction_latency_seconds",
     "Time to compute one prediction",
     buckets=[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0],
+)
+
+MODEL_LOADED = Gauge(
+    "churn_model_loaded",
+    "1 if the API has the @champion model loaded, 0 if loading failed",
 )
 
 

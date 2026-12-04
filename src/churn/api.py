@@ -33,7 +33,7 @@ from churn.config import (
     MLFLOW_TRACKING_URI,
     REGISTERED_MODEL_NAME,
 )
-from churn.metrics import record_prediction
+from churn.metrics import MODEL_LOADED, record_prediction
 from churn.prediction_log import get_engine, log_predictions
 
 log = logging.getLogger(__name__)
@@ -94,6 +94,10 @@ SKOPS_TRUSTED_TYPES = [
     "numpy.dtype",
     "sklearn.tree._tree.Tree",
     "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor",
+    # loss object kept by HistGradientBoostingClassifier (a Cython class, so skops
+    # reports it as "_loss.<name>"; the long form is for other sklearn versions)
+    "_loss.CyHalfBinomialLoss",
+    "sklearn._loss._loss.CyHalfBinomialLoss",
 ]
 
 
@@ -125,8 +129,10 @@ def _get_model():
     if _state["model"] is None:
         try:
             _state["model"], _state["model_version"] = load_model()
+            MODEL_LOADED.set(1)
             log.info("Loaded model %s", _state["model_version"])
         except Exception as exc:
+            MODEL_LOADED.set(0)
             log.warning("Model not available from %s: %s", MODEL_URI, exc)
             reason = f"{type(exc).__name__}: {exc}"[:500]
             raise HTTPException(

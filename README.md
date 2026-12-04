@@ -143,6 +143,9 @@ docker compose down -v     # also delete the volumes (MLflow data, PostgreSQL da
 | **GitHub Actions** | `.github/workflows/` | **CI** (`ci.yml`) runs the unit tests on every push and pull request, and the compose integration test on pull requests and `main`. **CD** (`cd.yml`) runs after CI passes on `main` and pushes the MLflow image to GitHub Container Registry (the API image step is written but still commented out in `cd.yml`). |
 | **pytest** | `tests/` | Unit tests for data, validation, features, models, API, metrics, prediction log and drift; one integration test against the running stack. |
 
+Why both kinds of monitoring: Evidently answers *has the data changed?* in batch, from the logged predictions; Prometheus and
+Grafana answer *what is the live service doing right now?*
+
 ## Monitoring: normal traffic vs drift
 
 The screenshots below come from one run of the stack on a laptop: the model was trained with the Prefect flow, then the simulator
