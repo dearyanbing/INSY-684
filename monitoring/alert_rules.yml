@@ -1,0 +1,47 @@
+# Prometheus alert rules for the churn prediction API.
+# Loaded by monitoring/prometheus.yml; firing alerts show up in Prometheus
+# (http://localhost:9090/alerts) and in Grafana under Alerting.
+groups:
+  - name: churn-api
+    rules:
+      - alert: ChurnApiDown
+        expr: up{job="churn-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prediction API is not responding"
+          description: "Prometheus could not scrape api:8000/metrics for 1 minute."
+
+      - alert: ChurnModelNotLoaded
+        expr: churn_model_loaded == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API is up but has no model, /predict returns 503"
+          description: "Check that a @champion is registered in MLflow and see the 503 message for the reason."
+
+      # 60% is far above the 26.5% churn rate in the data. A share that high means
+      # the incoming customers look different from the training data (or the model
+      # changed), so it is our early drift signal: run the Evidently report and, if
+      # drift is confirmed, retrain (flows/training_flow.py retrain_on_drift).
+      - alert: ChurnOfferRateHigh
+        expr: |
+          sum(rate(churn_predictions_total{decision="offer"}[10m]))
+            / sum(rate(churn_predictions_total[10m])) > 0.6
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 60% of scored customers get an offer (10 min window)"
+          description: "Possible data or prediction drift. Run the drift report and consider retraining."
+
+      - alert: ChurnPredictionSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(churn_prediction_latency_seconds_bucket[5m]))) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "95th percentile prediction time above 0.5 s"
