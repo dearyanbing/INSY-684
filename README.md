@@ -152,7 +152,7 @@ Alert rules live in `monitoring/alert_rules.yml` (Prometheus evaluates them; the
 
 - `ChurnApiDown`: the API can't be scraped for 1 minute
 - `ChurnModelNotLoaded`: the API is up but has no model, so `/predict` returns 503
-- `ChurnOfferRateHigh`: more than 60% of scored customers get an offer over 10 minutes. That is far above the 26.5% churn rate in the data, so it is an early sign that incoming customers no longer look like the training data (or the model changed). Response: run the Evidently drift report and, if drift is confirmed, retrain with `retrain_on_drift`
+- `ChurnOfferRateHigh`: more than 40% of scored customers get an offer over 10 minutes. With the hist_gradient_boosting champion, normal traffic gets offers about 25% of the time (at most 29% in 400-request samples), while the `new_customers` drift scenario pushes it to about 55%, so a jump past 40% is an early sign that incoming customers no longer look like the training data. Response: run the Evidently drift report and, if drift is confirmed, retrain with `retrain_on_drift`. The threshold depends on the model: logistic regression already offers about 45% on normal traffic, so re-check it if the champion changes. The `price_hike` and `fiber_shift` scenarios barely move the offer rate, so those are caught by the Evidently feature drift report, not by this alert.
 - `ChurnPredictionSlow`: 95th percentile prediction time above 0.5 s
 
 To see the dashboard move, send traffic with the simulator (normal, then drifted) and watch the offer rate.

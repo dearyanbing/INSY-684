@@ -215,7 +215,7 @@
       "id": 4,
       "type": "stat",
       "title": "Offer rate (10 min)",
-      "description": "Share of scored customers who get a retention offer. Alert above 60%.",
+      "description": "Share of scored customers who get a retention offer. Normal is about 25%, alert above 40%.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -249,11 +249,11 @@
               },
               {
                 "color": "orange",
-                "value": 0.5
+                "value": 0.33
               },
               {
                 "color": "red",
-                "value": 0.6
+                "value": 0.4
               }
             ]
           }
@@ -389,7 +389,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Offer rate",
-      "description": "A jump in the offer rate is our early drift signal (alert ChurnOfferRateHigh at 60%).",
+      "description": "A jump in the offer rate is our early drift signal (alert ChurnOfferRateHigh at 40%, normal is about 25%).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -423,7 +423,7 @@
               },
               {
                 "color": "red",
-                "value": 0.6
+                "value": 0.4
               }
             ]
           },

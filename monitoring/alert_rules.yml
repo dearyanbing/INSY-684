@@ -22,19 +22,21 @@ groups:
           summary: "API is up but has no model, /predict returns 503"
           description: "Check that a @champion is registered in MLflow and see the 503 message for the reason."
 
-      # 60% is far above the 26.5% churn rate in the data. A share that high means
-      # the incoming customers look different from the training data (or the model
-      # changed), so it is our early drift signal: run the Evidently report and, if
-      # drift is confirmed, retrain (flows/training_flow.py retrain_on_drift).
+      # Calibrated on the hist_gradient_boosting champion at the 0.45 threshold:
+      # normal traffic gets offers ~25% of the time (never above 29% in 400-request
+      # samples), the new_customers drift pushes it to ~55%. 40% sits between the two.
+      # It is our early drift signal: run the Evidently report and, if drift is
+      # confirmed, retrain (flows/training_flow.py retrain_on_drift).
+      # If the champion changes, re-check: logistic regression already offers ~45%.
       - alert: ChurnOfferRateHigh
         expr: |
           sum(rate(churn_predictions_total{decision="offer"}[10m]))
-            / sum(rate(churn_predictions_total[10m])) > 0.6
+            / sum(rate(churn_predictions_total[10m])) > 0.4
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "More than 60% of scored customers get an offer (10 min window)"
+          summary: "More than 40% of scored customers get an offer (10 min window)"
           description: "Possible data or prediction drift. Run the drift report and consider retraining."
 
       - alert: ChurnPredictionSlow
