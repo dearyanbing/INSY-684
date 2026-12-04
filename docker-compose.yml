@@ -74,6 +74,16 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+  frontend:
+    build:
+      context: ./frontend
+    image: telco-churn-frontend:latest
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      - api
 
   prometheus:
     image: prom/prometheus:v2.53.0
@@ -102,7 +112,7 @@ services:
       - "3000:3000"
     depends_on:
       - prometheus
-
+      
 volumes:
   mlflow-data:
   postgres-data:
