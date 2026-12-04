@@ -136,3 +136,37 @@ def test_metrics_endpoint_counts_predictions(client):
     text = client.get("/metrics").text
     assert "churn_predictions_total" in text
     assert "churn_prediction_score_bucket" in text
+
+
+def _errors(endpoint, status):
+    from prometheus_client import REGISTRY
+
+    value = REGISTRY.get_sample_value(
+        "churn_api_errors_total", {"endpoint": endpoint, "status": status}
+    )
+    return value or 0.0
+
+
+def test_invalid_input_is_counted_as_error(client):
+    client.use_model(0.5)
+    before = _errors("/predict", "422")
+    resp = client.post("/predict", json={**CUSTOMER, "tenure": -5})
+    assert resp.status_code == 422
+    assert _errors("/predict", "422") == before + 1
+
+
+def test_successful_request_is_counted_but_not_as_error(client):
+    from prometheus_client import REGISTRY
+
+    client.use_model(0.5)
+    labels = {"endpoint": "/predict", "status": "200"}
+    before = REGISTRY.get_sample_value("churn_api_requests_total", labels) or 0.0
+    assert client.post("/predict", json=CUSTOMER).status_code == 200
+    assert REGISTRY.get_sample_value("churn_api_requests_total", labels) == before + 1
+    assert _errors("/predict", "200") == 0.0
+
+
+def test_unknown_path_is_grouped_as_other(client):
+    before = _errors("other", "404")
+    assert client.get("/no-such-page").status_code == 404
+    assert _errors("other", "404") == before + 1
