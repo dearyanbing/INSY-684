@@ -11,3 +11,5 @@ prometheus-client>=0.20
 fastapi>=0.110
 uvicorn>=0.29
 httpx>=0.27   # for FastAPI TestClient in tests
+opentelemetry-api<1.46   # 1.46 changed get_logger(); fastapi 0.165 (pulled in by prefect) crashes on it
+opentelemetry-sdk<1.46

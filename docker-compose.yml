@@ -112,7 +112,40 @@ services:
       - "3000:3000"
     depends_on:
       - prometheus
-      
+
+  monitor:
+    build:
+      context: .
+      dockerfile: docker/monitor.Dockerfile
+    image: telco-churn-monitor:latest
+    environment:
+      DATABASE_URL: postgresql://churn:churn@postgres:5432/churn
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MONITOR_INTERVAL: "60"            # seconds between drift checks
+      MONITOR_WINDOW_MINUTES: "10"      # predictions from the last 10 minutes
+      RETRAIN_COOLDOWN_MINUTES: "30"    # at most one retraining per 30 minutes
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "8001:8001"
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  simulator:
+    profiles: ["simulate"]
+    build:
+      context: .
+      dockerfile: simulator/Dockerfile
+    environment:
+      API_URL: http://api:8000
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      - api
+
 volumes:
   mlflow-data:
   postgres-data:

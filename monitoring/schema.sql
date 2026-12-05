@@ -47,3 +47,28 @@ CREATE TABLE IF NOT EXISTS predictions (
 
 CREATE INDEX IF NOT EXISTS idx_predictions_created_at    ON predictions (created_at);
 CREATE INDEX IF NOT EXISTS idx_predictions_model_version ON predictions (model_version);
+
+
+-- One row per monitoring check (churn.monitor runs it every few minutes; or
+-- `python -m churn.drift_report --save`). Grafana's drift panels read this table.
+--   data drift        -> share_drifted / drift_detected / drifted_columns (Evidently)
+--   model performance -> accuracy / precision_score / recall / f1 on the rows whose
+--                        actual_churn is known (filled through POST /feedback)
+--   response          -> retrain_triggered: the check started retrain_on_drift
+CREATE TABLE IF NOT EXISTS drift_metrics (
+    id                BIGSERIAL PRIMARY KEY,
+    computed_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    window_start      TIMESTAMPTZ,          -- predictions checked: created_at >= this
+    n_current         INTEGER NOT NULL,     -- predictions compared with the training data
+    share_drifted     REAL NOT NULL CHECK (share_drifted BETWEEN 0 AND 1),
+    drift_detected    BOOLEAN NOT NULL,
+    drifted_columns   TEXT,                 -- comma separated
+    n_labeled         INTEGER NOT NULL DEFAULT 0,
+    accuracy          REAL,
+    precision_score   REAL,                 -- "precision" is an SQL keyword
+    recall            REAL,
+    f1                REAL,
+    retrain_triggered BOOLEAN NOT NULL DEFAULT FALSE
+);
+
+CREATE INDEX IF NOT EXISTS idx_drift_metrics_computed_at ON drift_metrics (computed_at);

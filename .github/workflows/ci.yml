@@ -67,6 +67,8 @@ jobs:
           curl -sf http://localhost:8000/metrics | grep churn_predictions_total
           curl -sf http://localhost:9090/-/ready
           curl -sf "http://localhost:9090/api/v1/rules" | grep ChurnOfferRateHigh
+          curl -sf "http://localhost:9090/api/v1/rules" | grep ChurnDataDrift
+          curl -sf http://localhost:8001/metrics | grep churn_drift_share
           curl -sf http://localhost:3000/api/health
           curl -sf "http://localhost:3000/api/dashboards/uid/telco-churn-api" > /dev/null
 

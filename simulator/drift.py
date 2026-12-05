@@ -19,6 +19,13 @@ def to_requests(df: pd.DataFrame) -> list[dict]:
     return out.to_dict(orient="records")
 
 
+def churn_labels(df: pd.DataFrame) -> list[bool | None]:
+    """Real outcome per row from the CSV's Churn column ("Yes"/"No"), None if missing."""
+    if "Churn" not in df.columns:
+        return [None] * len(df)
+    return [None if pd.isna(v) else str(v).strip() == "Yes" for v in df["Churn"]]
+
+
 def price_hike(df: pd.DataFrame, rng: np.random.Generator, pct: float = 0.30) -> pd.DataFrame:
     """Company raises prices: monthly charges go up by about `pct`."""
     out = df.copy()

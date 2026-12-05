@@ -136,3 +136,85 @@ def test_metrics_endpoint_counts_predictions(client):
     text = client.get("/metrics").text
     assert "churn_predictions_total" in text
     assert "churn_prediction_score_bucket" in text
+
+
+def _errors(endpoint, status):
+    from prometheus_client import REGISTRY
+
+    value = REGISTRY.get_sample_value(
+        "churn_api_errors_total", {"endpoint": endpoint, "status": status}
+    )
+    return value or 0.0
+
+
+def test_invalid_input_is_counted_as_error(client):
+    client.use_model(0.5)
+    before = _errors("/predict", "422")
+    resp = client.post("/predict", json={**CUSTOMER, "tenure": -5})
+    assert resp.status_code == 422
+    assert _errors("/predict", "422") == before + 1
+
+
+def test_successful_request_is_counted_but_not_as_error(client):
+    from prometheus_client import REGISTRY
+
+    client.use_model(0.5)
+    labels = {"endpoint": "/predict", "status": "200"}
+    before = REGISTRY.get_sample_value("churn_api_requests_total", labels) or 0.0
+    assert client.post("/predict", json=CUSTOMER).status_code == 200
+    assert REGISTRY.get_sample_value("churn_api_requests_total", labels) == before + 1
+    assert _errors("/predict", "200") == 0.0
+
+
+def test_unknown_path_is_grouped_as_other(client):
+    before = _errors("other", "404")
+    assert client.get("/no-such-page").status_code == 404
+    assert _errors("other", "404") == before + 1
+
+
+@pytest.fixture
+def logging_client(client, monkeypatch, tmp_path):
+    """Client whose predictions are logged to a temporary SQLite database."""
+    from churn.prediction_log import create_table, get_engine
+
+    engine = get_engine(f"sqlite:///{tmp_path / 'log.db'}")
+    create_table(engine)
+    client.use_model(0.7)
+    monkeypatch.setitem(api._state, "engine", engine)
+    return client
+
+
+def test_feedback_stores_the_real_outcome(logging_client):
+    from churn.prediction_log import load_logged_inputs
+
+    pred = logging_client.post("/predict", json=CUSTOMER).json()
+    resp = logging_client.post(
+        "/feedback", json={"request_id": pred["request_id"], "actual_churn": True}
+    )
+    assert resp.status_code == 200
+    logged = load_logged_inputs(api._state["engine"])
+    assert bool(logged["actual_churn"].iloc[0]) is True
+
+
+def test_feedback_for_unknown_request_is_404(logging_client):
+    resp = logging_client.post(
+        "/feedback",
+        json={"request_id": "00000000-0000-0000-0000-000000000000", "actual_churn": False},
+    )
+    assert resp.status_code == 404
+
+
+def test_feedback_for_batch_request_is_409(logging_client):
+    batch = logging_client.post("/predict/batch", json=[CUSTOMER, CUSTOMER]).json()
+    rid = batch["predictions"][0]["request_id"]
+    resp = logging_client.post("/feedback", json={"request_id": rid, "actual_churn": True})
+    assert resp.status_code == 409
+
+
+def test_feedback_without_logging_is_503(client):
+    client.use_model(0.5)  # engine is None in the plain client
+    resp = client.post(
+        "/feedback",
+        json={"request_id": "00000000-0000-0000-0000-000000000000", "actual_churn": True},
+    )
+    assert resp.status_code == 503
