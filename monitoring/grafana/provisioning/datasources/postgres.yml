@@ -1,0 +1,18 @@
+# PostgreSQL datasource: Grafana reads the Evidently results (drift_metrics table,
+# written by the monitor service) from the same database the API logs predictions to.
+# Same local-only credentials as DATABASE_URL in docker-compose.yml.
+apiVersion: 1
+datasources:
+  - name: PostgreSQL
+    uid: postgres
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: churn
+    jsonData:
+      database: churn
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+    secureJsonData:
+      password: churn
